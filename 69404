@@ -1,0 +1,314 @@
+''''
+ IERG 1080B Introduction to Python for Engineering Applications
+
+ I declare that the assignment here submitted is original
+ except for source material explicitly acknowledged,
+ and that the same or closely related material has not been
+ previously submitted for another course.
+ I also acknowledge that I am aware of University policy and
+ regulations on honesty in academic work, and of the disciplinary
+ guidelines and procedures applicable to breaches of such
+ policy and regulations, as contained in the website.
+
+ University Guideline on Academic Honesty:
+   http://www.cuhk.edu.hk/policy/academichonesty/
+
+ Student Name : XIE LICHENG
+ Student ID   : 1155246441
+ Class/Section: IERG 1080 B
+ Date         : APR 15 2026
+'''
+
+import numpy as np
+import matplotlib.pyplot as plt
+import pandas as pd
+from pandas import DataFrame
+from datetime import date as d
+import os
+
+def preprocess() -> list[DataFrame]:
+    current_dir = os.getcwd()
+    folders = [f for f in os.listdir(current_dir)
+               if os.path.isdir(os.path.join(current_dir, f))
+               and not f.startswith('.')
+               and f != '__pycache__']
+    folders.sort()
+    dataframes = {}
+
+    for folder in folders:
+        folder_path = os.path.join(current_dir, folder)
+        files = os.listdir(folder_path)
+
+        temp_data = {}
+        for f in files:
+            if f.startswith('CLMMAXT'):
+                temp_data['maxTemp'] = f
+            elif f.startswith('CLMMINT'):
+                temp_data['minTemp'] = f
+            elif f.startswith('CLMTEMP'):
+                temp_data['meanTemp'] = f
+            elif f.endswith('RF_ALL.csv'):
+                temp_data['RF'] = f
+
+        if not temp_data:
+            continue
+
+        dfs_to_merge = []
+        for col_name, fname in temp_data.items():
+            df = pd.read_csv(os.path.join(folder_path, fname), skiprows=2, encoding='utf-8-sig')
+            df.columns = ['Year', 'Month', 'Day', 'Value', 'Completeness']
+            df = df[['Year', 'Month', 'Day', 'Value', 'Completeness']].copy()
+            df['Year'] = pd.to_numeric(df['Year'], errors='coerce')
+            df['Month'] = pd.to_numeric(df['Month'], errors='coerce')
+            df['Day'] = pd.to_numeric(df['Day'], errors='coerce')
+            df = df.dropna(subset=['Year', 'Month', 'Day'])
+            df['Year'] = df['Year'].astype(int)
+            df['Month'] = df['Month'].astype(int)
+            df['Day'] = df['Day'].astype(int)
+            df['Date'] = pd.to_datetime(df[['Year', 'Month', 'Day']], errors='coerce')
+            df = df.dropna(subset=['Date'])
+            df['Date'] = df['Date'].apply(lambda x: d(x.year, x.month, x.day))
+            valid = df['Completeness'].isin(['C', '#'])
+            for col in ['Year', 'Month', 'Day']:
+                df.loc[~valid, col] = np.nan
+            df.loc[~valid, 'Value'] = np.nan
+            df['Value'] = pd.to_numeric(df['Value'], errors='coerce')
+            df = df[['Date', 'Value']].copy()
+            df.rename(columns={'Value': col_name}, inplace=True)
+            dfs_to_merge.append(df)
+
+        merged = dfs_to_merge[0]
+        for df in dfs_to_merge[1:]:
+            merged = merged.merge(df, on='Date', how='outer')
+
+        merged = merged[['Date', 'minTemp', 'meanTemp', 'maxTemp', 'RF']]
+
+        start = d(2005, 1, 1)
+        end = d(2025, 12, 31)
+        merged = merged[(merged['Date'] >= start) & (merged['Date'] <= end)]
+        merged = merged.sort_values('Date').reset_index(drop=True)
+
+        missing_days = merged[['minTemp', 'meanTemp', 'maxTemp', 'RF']].isnull().any(axis=1).sum()
+        print(f"{folder}: {missing_days}")
+
+        for i in range(1, len(merged)):
+            val = merged.loc[i, 'minTemp']
+            if pd.isna(val):
+                prev = merged.loc[i-1, 'minTemp']
+                mean = merged.loc[i, 'meanTemp']
+                try:
+                    if not pd.isna(prev) and not pd.isna(mean) and float(prev) <= float(mean):
+                        merged.at[i, 'minTemp'] = prev
+                except (ValueError, TypeError):
+                    pass
+
+        for i in range(1, len(merged)):
+            val = merged.loc[i, 'maxTemp']
+            if pd.isna(val):
+                prev = merged.loc[i-1, 'maxTemp']
+                mean = merged.loc[i, 'meanTemp']
+                try:
+                    if not pd.isna(prev) and not pd.isna(mean) and float(prev) >= float(mean):
+                        merged.at[i, 'maxTemp'] = prev
+                except (ValueError, TypeError):
+                    pass
+
+        for i in range(len(merged)):
+            val = merged.loc[i, 'meanTemp']
+            if pd.isna(val):
+                min_t = merged.loc[i, 'minTemp']
+                max_t = merged.loc[i, 'maxTemp']
+                try:
+                    if not pd.isna(min_t) and not pd.isna(max_t):
+                        merged.at[i, 'meanTemp'] = (float(min_t) + float(max_t)) / 2
+                except (ValueError, TypeError):
+                    pass
+
+        dataframes[folder] = merged[['Date', 'minTemp', 'meanTemp', 'maxTemp', 'RF']]
+
+    for folder, merged in dataframes.items():
+        other_dfs = [df for name, df in dataframes.items() if name != folder]
+        for i in range(len(merged)):
+            if pd.isna(merged.loc[i, 'RF']):
+                vals = []
+                day = merged.loc[i, 'Date']
+                for other_df in other_dfs:
+                    match = other_df[other_df['Date'] == day]
+                    if not match.empty:
+                        rv = match.iloc[0]['RF']
+                        if not pd.isna(rv):
+                            vals.append(float(rv))
+                if vals:
+                    merged.at[i, 'RF'] = float(np.mean(vals))
+
+    return [dataframes[f] for f in sorted(dataframes.keys())]
+
+
+def _get_month(x):
+    if hasattr(x, 'month'):
+        return x.month
+    return int(x.split('-')[1]) if isinstance(x, str) else None
+
+def _get_year(x):
+    if hasattr(x, 'year'):
+        return x.year
+    return int(x.split('-')[0]) if isinstance(x, str) else None
+
+def monthlyAvg(df: DataFrame) -> DataFrame:
+    df = df.copy()
+    df['Year'] = df['Date'].apply(_get_year)
+    df['Month'] = df['Date'].apply(_get_month)
+    df = df[(df['Year'] >= 2005) & (df['Year'] <= 2025)]
+    df['meanTemp'] = pd.to_numeric(df['meanTemp'], errors='coerce')
+    df['RF'] = pd.to_numeric(df['RF'], errors='coerce')
+    per_year_month = df.groupby(['Year', 'Month']).agg({'meanTemp': 'mean', 'RF': 'sum'})
+    result = per_year_month.groupby('Month').agg({'meanTemp': 'mean', 'RF': 'mean'})
+    result = result.reindex(range(1, 13))
+    result = result[['meanTemp', 'RF']].astype('float64').round(6)
+    result.index = ['January', 'February', 'March', 'April', 'May', 'June',
+                    'July', 'August', 'September', 'October', 'November', 'December']
+    return result
+
+
+def quarterlyAvg(df: DataFrame) -> DataFrame:
+    df = df.copy()
+    df['Year'] = df['Date'].apply(_get_year)
+    df['Month'] = df['Date'].apply(_get_month)
+    df = df[(df['Year'] >= 2005) & (df['Year'] <= 2025)]
+    df['meanTemp'] = pd.to_numeric(df['meanTemp'], errors='coerce')
+    df['RF'] = pd.to_numeric(df['RF'], errors='coerce')
+
+    def quarter(m):
+        if m <= 3: return 1
+        if m <= 6: return 2
+        if m <= 9: return 3
+        return 4
+    df['Quarter'] = df['Month'].apply(quarter)
+    per_year_quarter = df.groupby(['Year', 'Quarter']).agg({'meanTemp': 'mean', 'RF': 'sum'})
+    result = per_year_quarter.groupby('Quarter').agg({'meanTemp': 'mean', 'RF': 'mean'})
+    result = result.reindex([1, 2, 3, 4])
+    result = result[['meanTemp', 'RF']].astype('float64').round(6)
+    return result
+
+
+def maxRFDay(df: DataFrame) -> tuple[str, float]:
+    idx = df['RF'].idxmax()
+    dt_val = df.loc[idx, 'Date']
+    if hasattr(dt_val, 'strftime'):
+        date_str = dt_val.strftime('%d %b, %Y')
+    else:
+        from datetime import datetime
+        dt_val = datetime.strptime(dt_val, '%Y-%m-%d')
+        date_str = dt_val.strftime('%d %b, %Y')
+    return (date_str, df.loc[idx, 'RF'])
+
+
+def maxRFAllYear(df: DataFrame, date: bool = False) -> list[float] | list[tuple[float, str]]:
+    df = df.copy()
+    df['Year'] = df['Date'].apply(_get_year)
+    df = df[(df['Year'] >= 2005) & (df['Year'] <= 2025)]
+    result = []
+    for year in range(2005, 2026):
+        year_df = df[df['Year'] == year]
+        if year_df.empty:
+            result.append((np.nan, '') if date else np.nan)
+        else:
+            idx = year_df['RF'].idxmax()
+            rf = year_df.loc[idx, 'RF']
+            if date:
+                d_val = year_df.loc[idx, 'Date']
+                if hasattr(d_val, 'strftime'):
+                    d_val = d_val.strftime('%Y-%m-%d')
+                else:
+                    d_val = d_val
+                result.append((rf, d_val))
+            else:
+                result.append(rf)
+    return result
+
+
+def maxRFAllMonth(df: DataFrame, date: bool = False) -> list[float] | list[tuple[float, str]]:
+    df = df.copy()
+    df['Year'] = df['Date'].apply(_get_year)
+    df['Month'] = df['Date'].apply(_get_month)
+    df = df[(df['Year'] >= 2005) & (df['Year'] <= 2025)]
+    result = []
+    for month in range(1, 13):
+        month_df = df[df['Month'] == month]
+        if month_df.empty:
+            result.append((np.nan, '') if date else np.nan)
+        else:
+            idx = month_df['RF'].idxmax()
+            rf = month_df.loc[idx, 'RF']
+            if date:
+                d_val = month_df.loc[idx, 'Date']
+                if hasattr(d_val, 'strftime'):
+                    d_val = d_val.strftime('%Y-%m-%d')
+                result.append((rf, d_val))
+            else:
+                result.append(rf)
+    return result
+
+
+def numColdDays(df: DataFrame) -> list[int]:
+    df = df.copy()
+    df['Year'] = df['Date'].apply(_get_year)
+    df = df[(df['Year'] >= 2005) & (df['Year'] <= 2025)]
+    return [(df[df['Year'] == y]['minTemp'] <= 12.0).sum() for y in range(2005, 2026)]
+
+
+def numHotDays(df: DataFrame) -> list[int]:
+    df = df.copy()
+    df['Year'] = df['Date'].apply(_get_year)
+    df = df[(df['Year'] >= 2005) & (df['Year'] <= 2025)]
+    return [(df[df['Year'] == y]['maxTemp'] >= 33.0).sum() for y in range(2005, 2026)]
+
+
+if __name__ == "__main__":
+    dfs = preprocess()
+    print(f"Loaded {len(dfs)} dataframes")
+
+    for i, region in enumerate(['HKO', 'LFS', 'ST']):
+        df = dfs[i].copy()
+        df['Month'] = df['Date'].apply(_get_month)
+        df['Year'] = df['Date'].apply(_get_year)
+        df_plot = df[(df['Year'] >= 2005) & (df['Year'] <= 2025)]
+
+        monthly = df_plot.groupby('Month')['meanTemp'].mean()
+
+        plt.figure(figsize=(10, 5))
+        plt.plot(range(1, 13), monthly.values, marker='o')
+        plt.xlabel('Month')
+        plt.ylabel('Temperature (°C)')
+        plt.title(f'{region} Monthly Mean Temperature (2005-2025)')
+        plt.xticks(range(1, 13), ['J','F','M','A','M','J','J','A','S','O','N','D'])
+        plt.grid(True)
+        plt.tight_layout()
+        plt.savefig(f'plot1_{region}.png')
+        plt.close()
+
+    for i, region in enumerate(['HKO', 'LFS', 'ST']):
+        df = dfs[i].copy()
+        df['Month'] = df['Date'].apply(_get_month)
+        df['Year'] = df['Date'].apply(_get_year)
+        df_plot = df[(df['Year'] >= 2005) & (df['Year'] <= 2025)]
+
+        monthly_rf = df_plot.groupby('Month')['RF'].agg(['sum', 'count'])
+
+        fig, ax1 = plt.subplots(figsize=(10, 5))
+        ax2 = ax1.twinx()
+        months = ['J','F','M','A','M','J','J','A','S','O','N','D']
+        ax1.bar(range(1, 13), monthly_rf['count'], alpha=0.7, color='blue', label='Rainy Days')
+        ax2.plot(range(1, 13), monthly_rf['sum'], marker='o', color='red', label='Total Rainfall')
+        ax1.set_xlabel('Month')
+        ax1.set_ylabel('Rainy Days', color='blue')
+        ax2.set_ylabel('Total Rainfall (mm)', color='red')
+        ax1.set_xticks(range(1, 13))
+        ax1.set_xticklabels(months)
+        plt.title(f'{region} Monthly Rainfall (2005-2025)')
+        lines1, labels1 = ax1.get_legend_handles_labels()
+        lines2, labels2 = ax2.get_legend_handles_labels()
+        ax1.legend(lines1 + lines2, labels1 + labels2, loc='upper right')
+        plt.tight_layout()
+        plt.savefig(f'plot2_{region}.png')
+        plt.close()
