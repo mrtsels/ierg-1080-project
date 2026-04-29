@@ -27,9 +27,9 @@ from datetime import date as d
 import os
 
 
-# =============================================================================
+# -----------------------------------------------------------------------------
 # Plotting functions
-# =============================================================================
+# -----------------------------------------------------------------------------
 def _get_month(x):
     if hasattr(x, 'month'):
         return x.month
@@ -40,7 +40,7 @@ def _get_year(x):
         return x.year
     return int(x.split('-')[0]) if isinstance(x, str) else None
 
-# === PLOT 1: Monthly Mean Temperature ===
+# Plot 1: Monthly Mean Temperature
 def plot_monthly_temp(dfs, region_names):
     """Plot monthly min/mean/max temperature means for each region.
 
@@ -161,7 +161,7 @@ def plot_monthly_temp(dfs, region_names):
         plt.close()
 
 
-# === PLOT 2: Rainy Days and Total Rainfall ===
+# Plot 2: Rainy Days and Total Rainfall
 def plot_monthly_rainfall(dfs, region_names):
     """Plot monthly rainy days and total rainfall for each region.
 
@@ -292,7 +292,7 @@ def plot_monthly_rainfall(dfs, region_names):
         plt.close()
 
 
-# === PLOT 3: Daily Average Rainfall and Mean Temperature ===
+# Plot 3: Daily Average Rainfall and Mean Temperature
 def plot_monthly_rainfall_temp(dfs, region_names):
     """Plot monthly daily average rainfall and mean temperature for each region.
 
@@ -561,10 +561,10 @@ def quarterlyAvg(df: DataFrame) -> DataFrame:
     df['meanTemp'] = pd.to_numeric(df['meanTemp'], errors='coerce')
     df['RF'] = pd.to_numeric(df['RF'], errors='coerce')
 
-    # meanTemp: treat all daily records in each quarter across 21 years as one group.
+    # For meanTemp, aggregate all daily records in each quarter across all 21 years
     quarterly_mean_temp = df.groupby('Quarter')['meanTemp'].mean()
 
-    # RF: keep original logic (per-year quarter total, then mean over 21 years).
+    # For RF, calculate per-year quarterly total first, then average over 21 years
     per_year_quarter_rf = df.groupby(['Year', 'Quarter'])['RF'].sum()
     quarterly_total_rf_21y = per_year_quarter_rf.groupby('Quarter').sum(min_count=1)
     quarterly_mean_rf_21y = quarterly_total_rf_21y / 21
